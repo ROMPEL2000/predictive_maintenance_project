@@ -1,36 +1,25 @@
 import streamlit as st
 import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix, roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, confusion_matrix, recall_score, roc_auc_score
 import matplotlib.pyplot as plt
 import seaborn as sns
-from sklearn.preprocessing import StandardScaler
+from pdm_model import prepare_features, train_and_split
 
 
 def analysis_and_model_page():
     st.title("Анализ и модель")
 
     uploaded_file = st.file_uploader("Загрузите CSV-файл", type="csv")
-    if uploaded_file:
-        data = pd.read_csv(uploaded_file)
-
-        # Предобработка
-        data = data.drop(columns=['UDI', 'Product ID', 'TWF', 'HDF', 'PWF', 'OSF', 'RNF'])
-        data['Type'] = data['Type'].map({'L': 0, 'M': 1, 'H': 2})
-
-        numerical_cols = ['Air temperature [K]', 'Process temperature [K]', 'Rotational speed [rpm]',
-                          'Torque [Nm]', 'Tool wear [min]']
-
-        scaler = StandardScaler()
-        data[numerical_cols] = scaler.fit_transform(data[numerical_cols])
-
-        X = data.drop(columns=['Machine failure'])
-        y = data['Machine failure']
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-
-        model = RandomForestClassifier(n_estimators=100, random_state=42)
-        model.fit(X_train, y_train)
+    if uploaded_file is not None:
+        try:
+            data = pd.read_csv(uploaded_file)
+            model, X_test, y_test = train_and_split(data)
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+            st.error("Не удалось прочитать CSV. Проверьте кодировку UTF-8, запятые и заголовки.")
+            return
+        except ValueError as exc:
+            st.error(str(exc))
+            return
 
         y_pred = model.predict(X_test)
         y_proba = model.predict_proba(X_test)[:, 1]
@@ -41,11 +30,13 @@ def analysis_and_model_page():
         st.subheader("Результаты оценки модели")
         st.write(f"**Accuracy:** {accuracy:.2f}")
         st.write(f"**ROC-AUC:** {auc:.2f}")
+        st.write(f"**Average precision:** {average_precision_score(y_test, y_proba):.2f}")
+        st.write(f"**Доля обнаруженных отказов (recall):** {recall_score(y_test, y_pred):.2f}")
 
         fig, ax = plt.subplots()
         sns.heatmap(confusion_matrix(y_test, y_pred), annot=True, fmt='d', cmap='Blues', ax=ax)
         st.pyplot(fig)
-
+        plt.close(fig)
 
         st.subheader("Ввод данных для прогноза")
         with st.form("input_form"):
@@ -68,10 +59,7 @@ def analysis_and_model_page():
                 'Tool wear [min]': [tool_wear],
             }
 
-            input_df = pd.DataFrame(input_dict)
-            input_df['Type'] = input_df['Type'].map({'L': 0, 'M': 1, 'H': 2})
-
-            input_df[numerical_cols] = scaler.transform(input_df[numerical_cols])
+            input_df = prepare_features(pd.DataFrame(input_dict))
 
             prediction = model.predict(input_df)[0]
             probability = model.predict_proba(input_df)[0][1]
